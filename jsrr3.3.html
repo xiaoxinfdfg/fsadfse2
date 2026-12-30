@@ -1,6 +1,83 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
+<script>
+/* [封装补丁 v2]
+   ① 同域多实验 localStorage 键前缀隔离，避免不同实验数据串扰；
+   ② 与门户（index.html）共享姓名/学号档案：进入本页自动填入；本页手填也会回写档案；
+   ③ 首次进入（无档案且姓名学号均为空）自动跳回门户填写，填完自动回到本页。 */
+(function(){
+  var P="dwfsjsrr", PK="dwfs_profile_v1", FILE="jsrr3.3.html";
+  var g=null,s=null,r=null;
+  try{
+    g=Storage.prototype.getItem; s=Storage.prototype.setItem; r=Storage.prototype.removeItem;
+    Storage.prototype.getItem=function(k){return g.call(this,P+k)};
+    Storage.prototype.setItem=function(k,v){return s.call(this,P+k,v)};
+    Storage.prototype.removeItem=function(k){return r.call(this,P+k)};
+    Storage.prototype.clear=function(){if(this!==window.localStorage)return;var ks=[];for(var i=0;i<this.length;i++)ks.push(this.key(i));for(var j=0;j<ks.length;j++){if(ks[j].indexOf(P)===0)r.call(this,ks[j])}};
+  }catch(e){}
+  function rawGet(k){try{return g?g.call(localStorage,k):null}catch(e){return null}}
+  function rawSet(k,v){try{if(s)s.call(localStorage,k,v)}catch(e){}}
+  function getProfile(){try{var x=rawGet(PK);var p=x?JSON.parse(x):null;return (p&&p.name&&p.sid)?p:null}catch(e){return null}}
+  function setProfile(o){try{rawSet(PK,JSON.stringify(o))}catch(e){}}
+  window.__DWFS__={getProfile:getProfile,setProfile:setProfile};
+
+  var bound=false, redirected=false;
+  function bindSync(){
+    if(bound)return; bound=true;
+    ['studentName','studentId'].forEach(function(id){
+      var el=document.getElementById(id); if(!el)return;
+      el.addEventListener('change',function(){
+        if(el.disabled)return;
+        var n=document.getElementById('studentName'), d=document.getElementById('studentId');
+        var nm=n?n.value.trim():'', sd=d?d.value.trim():'';
+        if(!nm||!sd)return;
+        var p=getProfile()||{}; p.name=nm; p.sid=sd; p.ts=Date.now(); setProfile(p);
+      });
+    });
+  }
+  function fill(){
+    try{
+      var n=document.getElementById('studentName'), d=document.getElementById('studentId');
+      if(!n||!d)return false;
+      var p=getProfile();
+      var nv=n.value.trim(), dv=d.value.trim();
+      if(!p){
+        if(nv&&dv){ setProfile({name:nv,sid:dv,ts:Date.now()}); }   /* 旧数据里的姓名学号回填档案 */
+        bindSync();
+        return false;
+      }
+      if(!n.disabled&&!nv){ n.value=p.name; n.dispatchEvent(new Event('input',{bubbles:true})); }
+      if(!d.disabled&&!dv){ d.value=p.sid; d.dispatchEvent(new Event('input',{bubbles:true})); }
+      try{ if(typeof checkStudentId==='function')checkStudentId(d); }catch(e){}
+      try{ if(typeof updateTeacherGate==='function')updateTeacherGate(); }catch(e){}
+      bindSync();
+      return true;
+    }catch(e){return false}
+  }
+  function gateCheck(){
+    if(redirected)return;
+    try{
+      if(getProfile())return;
+      var n=document.getElementById('studentName'), d=document.getElementById('studentId');
+      if(!n||!d)return;
+      if(n.value.trim()&&d.value.trim())return;
+      redirected=true;
+      var q='index.html?next='+encodeURIComponent(FILE);
+      var sc=''; try{ sc=new URLSearchParams(location.search).get('sharecode')||''; }catch(e){}
+      if(sc)q+='&sharecode='+encodeURIComponent(sc);
+      location.replace(q);
+    }catch(e){}
+  }
+  function onReady(){ fill(); setTimeout(fill,80); setTimeout(fill,400); }
+  if(document.readyState==='loading'){ document.addEventListener('DOMContentLoaded',onReady); } else { onReady(); }
+  window.addEventListener('load',function(){
+    setTimeout(fill,0); setTimeout(fill,300);
+    setTimeout(gateCheck,700); setTimeout(gateCheck,1600);
+  });
+  if(document.readyState==='complete'){ onReady(); setTimeout(gateCheck,700); }
+})();
+</script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
     <title>冷却法测金属的比热容 | 智能实验报告</title>
@@ -408,7 +485,7 @@ width: 90%;
 
     <!-- 手工绘图上传 -->
     <div class="manual-plot-area">
-        <strong>✏️ 手工图形绘制上传 (权重10%)</strong>
+        <strong>✏️ 手工图形绘制上传 (权重5%)</strong>
         <p>请上传您手绘的实验曲线图（照片或扫描件）。</p>
         <input type="file" id="manualPlotUpload" accept="image/*" multiple>
         <button onclick="uploadManualPlots()" class="upload-btn" style="background:#f57f17;">➕ 上传手绘图形</button>
@@ -426,21 +503,34 @@ width: 90%;
 
     <!-- 操作分 -->
     <div class="operator-panel">
-        <strong>🔐 实验操作分 (权重20%，仅教师可操作) & 提交成绩</strong><br>
+        <strong>🔐 实验操作分 (权重30%，仅教师可操作) &amp; 成绩提交</strong><br>
         <input type="password" id="opPwd" placeholder="教师密码" autocomplete="off">
         <button onclick="unlockOpScore()" class="chart-btn">验证并解锁</button>
         <span id="opLockMsg" style="color:#b71c1c;"></span>
         <div style="margin-top: 8px; font-size:0.85rem; color:#b71c1c; font-weight:600;">⚠️ 成绩提交提醒：非管理员用户同一时段提交不同实验成绩，会被系统甄别，后果自负。</div>
         <div id="opScoreDiv" style="display:none; margin-top: 12px;">
-            <label>操作分数 (0~20): </label>
-            <input type="number" id="operationScore" min="0" max="20" step="1" placeholder="请输入 0~20 的分数">
+            <label>操作分数 (0~30): </label>
+            <input type="number" id="operationScore" min="0" max="30" step="1" placeholder="请输入 0~30 的分数">
             <button onclick="saveOpScore()" class="save-btn">💾 保存操作分</button>
-            <button id="forceFailBtn" onclick="toggleForceFail()" class="save-btn" style="background:#c62828; margin-left: 8px;">⚠️ 强制 0/0/59（教师判定数据抄袭）</button>
+            <button id="forceFailBtn" onclick="toggleForceFail()" class="save-btn" style="background:#c62828; margin-left: 8px;">⚠️ 分数减半（教师判定数据抄袭）</button>
             <span id="forceFailMsg" style="display:block; margin-top:6px; font-size:0.85rem; color:#c62828;"></span>
-            <button id="oneClickReportBtn" class="submit-report-btn" style="margin-left: 12px;">📤 提交成绩</button>
+        </div>
+        <!-- 金数据成绩提交（嵌入提交框：教师保存操作分后自动填入并提交） -->
+        <div id="jsjPanel" style="display:none; margin-top:14px; border:1px solid #cfe0f0; background:#f7fbff; border-radius:14px; padding:12px 14px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px;">
+                <strong style="color:#1e466e; font-size:0.93rem;">📮 成绩提交 · 金数据（大学物理实验I 成绩统计平台）</strong>
+                <span id="jsjBadge" style="font-size:0.78rem; font-weight:700; color:#5f7ea6;">待提交</span>
+            </div>
+            <div style="font-size:0.8rem; color:#5f7ea6; margin-top:4px; line-height:1.65;">保存操作分后自动把下方成绩文本填入金数据并提交；之后分数有改动时自动更新已提交记录，不重复提交。</div>
+            <textarea id="jsjTextBox" readonly rows="5" placeholder="保存操作分后自动生成成绩文本…" style="display:block; width:100%; box-sizing:border-box; margin-top:8px; padding:10px 12px; border:1px solid #cfe0f0; border-radius:10px; background:#fff; color:#1c2b3a; font-size:0.84rem; line-height:1.7; resize:vertical; font-family:inherit; outline:none;"></textarea>
+            <div id="jsjStatus" style="margin-top:8px; font-size:0.84rem; line-height:1.65; color:#4a5b6e;">尚未提交。</div>
+            <div style="margin-top:8px; display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+                <button type="button" id="jsjRetryBtn" class="save-btn" style="padding:7px 14px;">🔄 重新提交 / 更新</button>
+                <button type="button" id="jsjCopyBtn" class="chart-btn" style="padding:7px 14px;">📋 复制文本</button>
+            </div>
         </div>
         <div>📋 当前操作分：<span id="currentOpScore">0</span> 分</div>
-        <div style="margin-top: 8px; font-size:0.85rem; color:#00695c;">🔔 教师验证密码后，上方将显示"提交成绩"按钮，可导出专业班级、学号、姓名、预习得分、操作得分、综合得分及日期（预习和操作已换算为百分制）。</div>
+        <div style="margin-top: 8px; font-size:0.85rem; color:#00695c;">🔔 教师验证密码并保存操作分后，成绩（专业班级、学号、姓名、预习得分、操作得分、综合得分及日期）会自动填入下方提交框并提交到金数据。</div>
     </div>
 
     <h2>九、自动评分 & 实验评语</h2>
@@ -451,11 +541,11 @@ width: 90%;
             <div class="score-item"><span>📝 数据记录 (10%)</span><span id="detailDataScore">0/10</span></div>
             <div class="score-item"><span>📐 数据处理 (20%)</span><span id="detailCalcScore">0/20</span></div>
             <div class="score-item"><span>📊 自动绘图 (5%)</span><span id="detailAutoPlotScore">0/5</span></div>
-            <div class="score-item"><span>✏️ 手工绘图 (10%)</span><span id="detailManualPlotScore">0/10</span></div>
+            <div class="score-item"><span>✏️ 手工绘图 (5%)</span><span id="detailManualPlotScore">0/5</span></div>
             <div class="score-item"><span>💡 思考题 (10%)</span><span id="detailThoughtScore">0/10</span></div>
-            <div class="score-item"><span>📄 实验小结 (10%)</span><span id="detailSummaryScore">0/10</span></div>
+            <div class="score-item"><span>📄 实验小结 (5%)</span><span id="detailSummaryScore">0/5</span></div>
             <div class="score-item"><span>📸 实验证据 (5%)</span><span id="detailEvidenceScore">0/5</span></div>
-            <div class="score-item"><span>🔧 实验操作 (20%)</span><span id="detailOpScore">0/20</span></div>
+            <div class="score-item"><span>🔧 实验操作 (30%)</span><span id="detailOpScore">0/30</span></div>
             <div class="score-item" style="font-weight:bold; border-top:2px solid #4caf50;"><span>🏆 总分</span><span id="detailTotalScore">0/100</span></div>
         </div>
         <div id="commentContent" style="background:#fff8e7; border-radius: 28px; padding: 20px; margin-top: 20px; text-align: left;"></div>
@@ -531,7 +621,7 @@ width: 90%;
     let comparisonChartInstance, temperatureChartInstance = null;
     let opScoreLocked = false;
     let opLocked = false;
-    let forcedFail = false;
+    let halfPenalty = false; // 分数减半（教师判定数据抄袭）标记
     let imageList = [];
     let manualPlotImages = [];
     let hasDrawn1 = false, hasDrawn2 = false;
@@ -700,7 +790,7 @@ function drawComparisonChart() { let ctx = document.getElementById('comparisonCh
         if (hasDrawn2) s += 2.5;
         return Math.min(5, Math.round(s * 10) / 10);
     }
-    function gradeManualPlot() { return manualPlotImages.length > 0 ? 10 : 0; }
+    function gradeManualPlot() { return manualPlotImages.length > 0 ? 5 : 0; }
     function gradeThought() {
         let t1 = document.getElementById('thought1').value.trim();
         let t2 = document.getElementById('thought2').value.trim();
@@ -713,10 +803,10 @@ function drawComparisonChart() { let ctx = document.getElementById('comparisonCh
     }
     function gradeSummary() {
         let sum = document.getElementById('summary').value.trim();
-        if (sum.length > 150 && (sum.includes('比热容') || sum.includes('冷却') || sum.includes('金属') || sum.includes('误差'))) return 10;
-        if (sum.length > 90) return 8;
-        if (sum.length > 50) return 6;
-        if (sum.length > 20) return 4;
+        if (sum.length > 150 && (sum.includes('比热容') || sum.includes('冷却') || sum.includes('金属') || sum.includes('误差'))) return 5;
+        if (sum.length > 90) return 4;
+        if (sum.length > 50) return 3;
+        if (sum.length > 20) return 2;
         return 0;
     }
     function gradeEvidence() { return imageList.length > 0 ? 5 : 0; }
@@ -732,24 +822,31 @@ function drawComparisonChart() { let ctx = document.getElementById('comparisonCh
         let evidenceSc = gradeEvidence();
         let opScore = parseFloat(document.getElementById('operationScore').value);
         if (isNaN(opScore)) opScore = 0;
-        opScore = Math.min(20, Math.max(0, opScore));
+        opScore = Math.min(30, Math.max(0, opScore));
         let total = preSc + dataSc + calcSc + autoPlotSc + manualPlotSc + thoughtSc + summarySc + evidenceSc + opScore;
+        // 教师判定数据抄袭：所有分项与总分一律减半（上报百分制同样按减半后分值换算）
+        if (halfPenalty) {
+            preSc /= 2; dataSc /= 2; calcSc /= 2; autoPlotSc /= 2;
+            manualPlotSc /= 2; thoughtSc /= 2; summarySc /= 2; evidenceSc /= 2;
+            opScore /= 2; total /= 2;
+        }
         document.getElementById('detailPreScore').innerText = `${preSc}/10`;
         document.getElementById('detailDataScore').innerText = `${dataSc}/10`;
         document.getElementById('detailCalcScore').innerText = `${calcSc}/20`;
         document.getElementById('detailAutoPlotScore').innerText = `${autoPlotSc}/5`;
-        document.getElementById('detailManualPlotScore').innerText = `${manualPlotSc}/10`;
+        document.getElementById('detailManualPlotScore').innerText = `${manualPlotSc}/5`;
         document.getElementById('detailThoughtScore').innerText = `${thoughtSc}/10`;
-        document.getElementById('detailSummaryScore').innerText = `${summarySc}/10`;
+        document.getElementById('detailSummaryScore').innerText = `${summarySc}/5`;
         document.getElementById('detailEvidenceScore').innerText = `${evidenceSc}/5`;
-        document.getElementById('detailOpScore').innerText = `${opScore}/20`;
-        document.getElementById('detailTotalScore').innerText = `${Math.round(total)}/100`;
+        document.getElementById('detailOpScore').innerText = `${opScore}/30`;
+        document.getElementById('detailTotalScore').innerText = `${Math.round(total * 10) / 10}/100`;
         document.getElementById('scoreDetails').style.display = 'block';
         let teacher = document.getElementById('instructor').value.trim() || "马厂";
         let now = new Date();
         let dateTimeStr = `${now.toLocaleDateString('zh-CN')} ${now.toLocaleTimeString('zh-CN', {hour12: false})}`;
         let comment =
-            `📊 实验报告得分 ${Math.round(total)}/100。预习${preSc}/10，数据记录${dataSc}/10，数据处理${calcSc}/20，自动绘图${autoPlotSc}/5，手工绘图${manualPlotSc}/10，思考题${thoughtSc}/10，小结${summarySc}/10，实验证据${evidenceSc}/5，操作分${opScore}/20。<br><br>教师签名：${teacher}<br>评语日期：${dateTimeStr}`;
+            `📊 实验报告得分 ${Math.round(total * 10) / 10}/100。预习${preSc}/10，数据记录${dataSc}/10，数据处理${calcSc}/20，自动绘图${autoPlotSc}/5，手工绘图${manualPlotSc}/5，思考题${thoughtSc}/10，小结${summarySc}/5，实验证据${evidenceSc}/5，操作分${opScore}/30。<br><br>教师签名：${teacher}<br>评语日期：${dateTimeStr}`;
+        if (halfPenalty) comment += "<br>⚠️ 教师判定本报告存在数据抄袭，以上各分项与总分均已减半。";
         if (total >= 90) comment += "<br>⭐ 优秀！实验严谨，分析透彻。";
         else if (total >= 75) comment += "<br>👍 良好，可进一步提升精度。";
         else if (total >= 60) comment += "<br>⚠️ 合格，注意数据处理与误差分析。";
@@ -826,36 +923,34 @@ function drawComparisonChart() { let ctx = document.getElementById('comparisonCh
             if (_btn) _btn.disabled = !!_reason;
             if (_msg && _reason) _msg.innerHTML = '🔒 ' + _reason;
         }
-        // ========== 强制0/0/59（未做实验） ==========
+        // ========== 分数减半（教师判定数据抄袭） ==========
         function toggleForceFail() {
             if (opLocked) { showReportToast("🔒 操作分已锁定，如需修改请教师重新验证密码"); return; }
             if (!opScoreLocked) { showReportToast("⚠️ 请先输入教师密码解锁"); return; }
-            if (forcedFail) {
-                forcedFail = false;
+            if (halfPenalty) {
+                halfPenalty = false;
                 try { localStorage.removeItem('forcedFail'); } catch (e) {}
                 const ffBtn0 = document.getElementById('forceFailBtn');
-                if (ffBtn0) ffBtn0.textContent = '⚠️ 强制 0/0/59（教师判定数据抄袭）';
+                if (ffBtn0) ffBtn0.textContent = '⚠️ 分数减半（教师判定数据抄袭）';
                 const ffMsg0 = document.getElementById('forceFailMsg');
-                if (ffMsg0) ffMsg0.innerHTML = '已解除强制，恢复自动评分';
+                if (ffMsg0) ffMsg0.innerHTML = '已解除减半，恢复原始评分';
                 autoGrade();
-                showReportToast("✅ 已解除强制，恢复自动评分");
+                showReportToast("✅ 已解除减半，恢复原始评分");
+                try { jsjAutoSubmit('penalty'); } catch (e) {}
             return;
             }
-            forcedFail = true;
+            halfPenalty = true;
             const expKeyF = (document.title || "报告").split("|");
             const expKeyF0 = expKeyF[0].trim();
             try { localStorage.setItem('forcedFail', JSON.stringify({ k: expKeyF0, v: 1 })); } catch (e) {}
-            const opInputF = document.getElementById('operationScore');
-            if (opInputF) opInputF.value = '0';
-            const curOpF = document.getElementById('currentOpScore');
-            if (curOpF) curOpF.innerText = '0';
             const ffBtn = document.getElementById('forceFailBtn');
-            if (ffBtn) ffBtn.textContent = '✅ 已强制 0/0/59（点击解除）';
+            if (ffBtn) ffBtn.textContent = '✅ 已减半（点击解除）';
             const ffMsg = document.getElementById('forceFailMsg');
-            if (ffMsg) ffMsg.innerHTML = '⚠️ 上报将锁定为：预习 0 分、操作 0 分、综合 59 分';
+            if (ffMsg) ffMsg.innerHTML = '⚠️ 已判定数据抄袭：各分项、总分及上报平台的预习分/操作分/综合分均按原值减半';
             autoGrade();
-            showReportToast("✅ 已强制 0/0/59，上报分数锁定");
-            setOpLocked(); // 强制锁定后同样锁定操作分
+            showReportToast("✅ 已判定数据抄袭，所有分数减半");
+            setOpLocked(); // 减半判定后同样锁定操作分
+            try { jsjAutoSubmit('penalty'); } catch (e) {}
         }
     // ========== 操作分 ==========
         function unlockOpScore() {
@@ -868,6 +963,7 @@ function drawComparisonChart() { let ctx = document.getElementById('comparisonCh
             releaseOpLock(); // 教师重新验证密码：解除操作分锁定（允许重新评分）
             document.getElementById('opLockMsg').innerHTML = '✅ 密码正确，可评分及上报（10分钟内刷新免密码）';
             opScoreLocked = true;
+            try { jsjRefreshUI(); } catch (e) {}
             try { const _uk = (document.title || "报告").split("|")[0].trim(); localStorage.setItem('opUnlockTime_' + _uk, Date.now()); } catch (e) {}
         } else { document.getElementById('opLockMsg').innerHTML = "❌ 密码错误"; opScoreLocked = false; }
     }
@@ -878,20 +974,21 @@ function drawComparisonChart() { let ctx = document.getElementById('comparisonCh
         let val = parseFloat(_raw);
         if (isNaN(val)) val = 0; // 空值/无法解析时按 0 分计（保持原计分逻辑）
         const _origVal = val;
-        if (val > 20) {
-            // 常见手误"多按一个 0"：160 → 16、200 → 20、1600 → 16（反复去掉末尾的 0，直到落入 0~20）
+        if (val > 30) {
+            // 常见手误"多按一个 0"：160 → 16、300 → 30、1600 → 16（反复去掉末尾的 0，直到落入 0~30）
             let _fixed = val;
-            while (_fixed > 20 && _fixed % 10 === 0) { _fixed = _fixed / 10; }
-            if (_fixed > 20) { showReportToast("⚠️ 输入 " + _origVal + " 超出 0~20 范围且无法自动纠正，请重新输入正确分数"); return; }
+            while (_fixed > 30 && _fixed % 10 === 0) { _fixed = _fixed / 10; }
+            if (_fixed > 20) { showReportToast("⚠️ 输入 " + _origVal + " 超出 0~30 范围且无法自动纠正，请重新输入正确分数"); return; }
             val = _fixed;
         }
-        val = Math.min(20, Math.max(0, val));
+        val = Math.min(30, Math.max(0, val));
         document.getElementById('operationScore').value = val;
         try { const _ok = (document.title || "报告").split("|")[0].trim(); localStorage.setItem('operationScore_' + _ok, val); } catch (e) { /* 存储满不影响操作分同步 */ }
         document.getElementById('currentOpScore').innerText = val;
-        if (_origVal !== val) showReportToast("⚠️ 输入 " + _origVal + " 超出 0~20 范围，已按 " + val + " 分保存并锁定"); else showReportToast("✅ 操作分已保存");
+        if (_origVal !== val) showReportToast("⚠️ 输入 " + _origVal + " 超出 0~30 范围，已按 " + val + " 分保存并锁定"); else showReportToast("✅ 操作分已保存");
         setOpLocked(); // 保存后直接锁定，防止学生返回修改
         autoGrade();
+        try { jsjAutoSubmit('save'); } catch (e) {}
     }
     // ========== 提交成绩 ==========
         async function oneClickDataReport() {
@@ -902,10 +999,13 @@ function drawComparisonChart() { let ctx = document.getElementById('comparisonCh
         const studentName = document.getElementById('studentName')?.value.trim() || "未填姓名";
         const expDate = document.getElementById('expDate')?.value.trim() || new Date().toLocaleDateString('zh-CN');
         let preScoreRaw = parseFloat(document.getElementById('detailPreScore')?.innerText?.split('/')[0]) || 0;
-        let opScoreRaw = parseFloat(document.getElementById('operationScore')?.value) || 0;
+        let opScoreRaw = parseFloat(document.getElementById('detailOpScore')?.innerText?.split('/')[0]);
+        if (isNaN(opScoreRaw)) opScoreRaw = parseFloat(document.getElementById('operationScore')?.value) || 0;
         let totalScoreRaw = parseFloat(document.getElementById('detailTotalScore')?.innerText?.split('/')[0]) || 0;
-        // 强制0/0/59（未做实验）：无视任何填写，上报分数锁定
-        if (forcedFail) { preScoreRaw = 0; opScoreRaw = 0; totalScoreRaw = 59; }
+        // 上报口径：预习、操作一律换算成百分制（满分 100），综合得分本身已是百分制
+        const PRE_FULL = 10, OP_FULL = 30;
+        let preScorePct = Math.max(0, Math.min(100, preScoreRaw / PRE_FULL * 100));
+        let opScorePct = Math.max(0, Math.min(100, opScoreRaw / OP_FULL * 100));
         const now = new Date();
         const fullDateTime = `${expDate} ${now.toLocaleTimeString('zh-CN', {hour12: false})}`;
         const reportLines = [
@@ -913,8 +1013,8 @@ function drawComparisonChart() { let ctx = document.getElementById('comparisonCh
             `专业班级: ${className}`,
             `学号: ${studentId}`,
             `姓名: ${studentName}`,
-            `预习得分: ${preScoreRaw.toFixed(1)} `,
-            `操作得分: ${opScoreRaw.toFixed(1)} `,
+            `预习得分: ${preScorePct.toFixed(1)} `,
+            `操作得分: ${opScorePct.toFixed(1)} `,
             `综合得分: ${totalScoreRaw.toFixed(1)} `,
             `实验日期: ${fullDateTime}`,
             `指导教师: ${document.getElementById('instructor')?.value || "马厂"}`,
@@ -1158,7 +1258,7 @@ function drawComparisonChart() { let ctx = document.getElementById('comparisonCh
         try {
             const _op = localStorage.getItem('operationScore_' + (document.title || "报告").split("|")[0].trim());
             if (_op !== null && _op !== undefined) {
-                const _v = Math.min(20, Math.max(0, parseFloat(_op) || 0));
+                const _v = Math.min(30, Math.max(0, parseFloat(_op) || 0));
                 document.getElementById('operationScore').value = _v;
                 document.getElementById('currentOpScore').innerText = _v;
             }
@@ -1200,7 +1300,7 @@ function drawComparisonChart() { let ctx = document.getElementById('comparisonCh
         try { localStorage.removeItem('operationScore_' + (document.title || "报告").split("|")[0].trim()); } catch (e) {}
         try { localStorage.removeItem('opUnlockTime_' + (document.title || "报告").split("|")[0].trim()); } catch (e) {}
         localStorage.removeItem('forcedFail');
-        forcedFail = false;
+        halfPenalty = false;
         try { localStorage.removeItem('opLocked_' + (document.title || "报告").split("|")[0].trim()); } catch (e) {}
         opLocked = false;
         showReportToast("🗑️ 数据已清除，页面将刷新");
@@ -1248,7 +1348,7 @@ function drawComparisonChart() { let ctx = document.getElementById('comparisonCh
         try {
             const _op = localStorage.getItem('operationScore_' + (document.title || "报告").split("|")[0].trim());
             if (_op !== null && _op !== undefined) {
-                const _v = Math.min(20, Math.max(0, parseFloat(_op) || 0));
+                const _v = Math.min(30, Math.max(0, parseFloat(_op) || 0));
                 document.getElementById('operationScore').value = _v;
                 document.getElementById('currentOpScore').innerText = _v;
             }
@@ -1262,7 +1362,7 @@ function drawComparisonChart() { let ctx = document.getElementById('comparisonCh
         updateAllAnswerStatusIcons();
         const reportBtn = document.getElementById('oneClickReportBtn');
         if (reportBtn) reportBtn.addEventListener('click', oneClickDataReport);
-        // 恢复强制0/0/59状态（按实验名匹配，不串实验）
+        // 恢复"分数减半"状态（按实验名匹配，不串实验）
         try {
             const ffRaw = localStorage.getItem('forcedFail');
             if (ffRaw) {
@@ -1270,13 +1370,11 @@ function drawComparisonChart() { let ctx = document.getElementById('comparisonCh
                 const expKeyF2 = (document.title || "报告").split("|");
                 const expKeyF2a = expKeyF2[0].trim();
                 if (ff && ff.v && ff.k === expKeyF2a) {
-                    forcedFail = true;
+                    halfPenalty = true;
                     const ffBtn2 = document.getElementById('forceFailBtn');
-                    if (ffBtn2) ffBtn2.textContent = '✅ 已强制 0/0/59（点击解除）';
+                    if (ffBtn2) ffBtn2.textContent = '✅ 已减半（点击解除）';
                     const ffMsg2 = document.getElementById('forceFailMsg');
-                    if (ffMsg2) ffMsg2.innerHTML = '⚠️ 上报将锁定为：预习 0 分、操作 0 分、综合 59 分';
-                    const _opEl0 = document.getElementById('operationScore'); if (_opEl0) _opEl0.value = '0';
-                    const _opCur0 = document.getElementById('currentOpScore'); if (_opCur0) _opCur0.innerText = '0';
+                    if (ffMsg2) ffMsg2.innerHTML = '⚠️ 已判定数据抄袭：各分项、总分及上报平台的预习分/操作分/综合分均按原值减半';
                 }
             }
         } catch (e) {}
@@ -1307,6 +1405,180 @@ function drawComparisonChart() { let ctx = document.getElementById('comparisonCh
         const _today = new Date();
         document.getElementById('expDate').value = _today.getFullYear() + '-' + String(_today.getMonth() + 1).padStart(2, '0') + '-' + String(_today.getDate()).padStart(2, '0');
     };
+
+    // ================= 金数据成绩自动提交（嵌入提交框） =================
+    // 金数据官方表单页面属于跨域页面，网页脚本无法直接代填其输入框；这里使用金数据官方 API v1 完成等价流程：
+    // 保存操作分 → 自动生成成绩文本并显示在下方提交框 → 调用本站 /api/jinshuju/submit（服务端保存 Token）→ 写入/更新金数据表单 xRH3oQ。
+    var jsjBusy = false;
+    var jsjRefreshCalculated = false;
+
+    function jsjExpKey() {
+        return ((document.title || "报告").split("|")[0] || "").trim();
+    }
+    function jsjStoreKey() {
+        var sid = "";
+        try { sid = (document.getElementById('studentId')?.value || '').trim(); } catch (e) {}
+        return 'jsjSubmit_' + jsjExpKey() + '_' + (sid || 'nosid');
+    }
+    function jsjLoadSaved() {
+        try { var x = localStorage.getItem(jsjStoreKey()); return x ? JSON.parse(x) : null; } catch (e) { return null; }
+    }
+    function jsjSaveSaved(o) {
+        try { localStorage.setItem(jsjStoreKey(), JSON.stringify(o)); } catch (e) {}
+    }
+    function jsjHash(str) {
+        var h = 2166136261;
+        for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+        return (h >>> 0).toString(16) + '-' + str.length;
+    }
+    function jsjBuildEntry() {
+        var className = document.getElementById('class')?.value.trim() || "未填专业班级";
+        var studentId = document.getElementById('studentId')?.value.trim() || "未填学号";
+        var studentName = document.getElementById('studentName')?.value.trim() || "未填姓名";
+        var expDate = document.getElementById('expDate')?.value.trim() || new Date().toLocaleDateString('zh-CN');
+        var preScoreRaw = parseFloat(document.getElementById('detailPreScore')?.innerText?.split('/')[0]) || 0;
+        var opScoreRaw = parseFloat(document.getElementById('detailOpScore')?.innerText?.split('/')[0]);
+        if (isNaN(opScoreRaw)) opScoreRaw = parseFloat(document.getElementById('operationScore')?.value) || 0;
+        var totalScoreRaw = parseFloat(document.getElementById('detailTotalScore')?.innerText?.split('/')[0]) || 0;
+        var PRE_FULL = 10, OP_FULL = 30;
+        var preScorePct = Math.max(0, Math.min(100, preScoreRaw / PRE_FULL * 100));
+        var opScorePct = Math.max(0, Math.min(100, opScoreRaw / OP_FULL * 100));
+        var now = new Date();
+        var fullDateTime = expDate + " " + now.toLocaleTimeString('zh-CN', { hour12: false });
+        var instructor = document.getElementById('instructor')?.value || "马厂";
+        var lines = [
+            jsjExpKey(),
+            "专业班级: " + className,
+            "学号: " + studentId,
+            "姓名: " + studentName,
+            "预习得分: " + preScorePct.toFixed(1) + " ",
+            "操作得分: " + opScorePct.toFixed(1) + " ",
+            "综合得分: " + totalScoreRaw.toFixed(1) + " ",
+            "实验日期: " + fullDateTime,
+            "指导教师: " + instructor,
+            "ϞҨӃҖӜ™"
+        ];
+        // 金数据表单是单行输入框：手工粘贴时换行会变成空格，这里按同样的单行格式提交
+        var text = lines.join(" ");
+        // 指纹不含“实验日期/时间”，避免刷新后时间变化被误判为内容变化
+        var hash = jsjHash([jsjExpKey(), className, studentId, studentName, preScoreRaw, opScoreRaw, totalScoreRaw, halfPenalty ? 1 : 0, instructor].join("|"));
+        return { text: text, display: lines.join("\n"), hash: hash, opScore: opScoreRaw };
+    }
+    function jsjSetBadge(txt, color) {
+        var b = document.getElementById('jsjBadge');
+        if (b) { b.textContent = txt; b.style.color = color || '#5f7ea6'; }
+    }
+    function jsjSetStatus(html, color) {
+        var s = document.getElementById('jsjStatus');
+        if (s) { s.innerHTML = html; s.style.color = color || '#4a5b6e'; }
+    }
+    function jsjRefreshUI() {
+        var panel = document.getElementById('jsjPanel');
+        var box = document.getElementById('jsjTextBox');
+        if (!panel || !box) return;
+        var opDiv = document.getElementById('opScoreDiv');
+        var show = !!opScoreLocked || (opDiv && opDiv.style.display === 'block');
+        if (!show) { panel.style.display = 'none'; return; }
+        panel.style.display = 'block';
+        if (!jsjRefreshCalculated) {
+            jsjRefreshCalculated = true;
+            try { autoGrade(); } catch (e) {} // 刷新后先重算分项，保证与已提交内容比对准确、预览分数不显示为 0
+        }
+        var saved = jsjLoadSaved();
+        var cur = null;
+        try { cur = jsjBuildEntry(); } catch (e) {}
+        if (saved && saved.serial) {
+            box.value = saved.display || saved.text || '';
+            jsjSetBadge('已提交 #' + saved.serial, '#2e7d32');
+            if (cur && saved.hash !== cur.hash) {
+                jsjSetStatus('⚠️ 已提交过（记录编号 <b>#' + saved.serial + '</b>），但当前分数与已提交内容不同；点击「重新提交 / 更新」可同步修改。', '#b26a00');
+            } else {
+                jsjSetStatus('✅ 已提交到金数据（记录编号 <b>#' + saved.serial + '</b>）。', '#2e7d32');
+            }
+        } else {
+            if (!box.value && cur) box.value = cur.display;
+            jsjSetBadge('待提交', '#5f7ea6');
+            jsjSetStatus('尚未提交。教师保存操作分后会自动提交到金数据。', '#4a5b6e');
+        }
+    }
+    async function jsjAutoSubmit(reason) {
+        if (!opScoreLocked) return;
+        var panel = document.getElementById('jsjPanel');
+        var box = document.getElementById('jsjTextBox');
+        if (!panel || !box) return;
+        panel.style.display = 'block';
+        var entry;
+        try { entry = jsjBuildEntry(); } catch (e) { jsjSetStatus('❌ 生成成绩文本失败：' + e, '#c62828'); return; }
+        box.value = entry.display;
+        var saved = jsjLoadSaved();
+        if (saved && saved.serial && saved.hash === entry.hash) {
+            jsjSetBadge('已提交 #' + saved.serial, '#2e7d32');
+            jsjSetStatus('✅ 内容未变化，已提交过（记录编号 <b>#' + saved.serial + '</b>），无需重复提交。', '#2e7d32');
+            return;
+        }
+        if (jsjBusy) return;
+        jsjBusy = true;
+        var retryBtn = document.getElementById('jsjRetryBtn');
+        if (retryBtn) retryBtn.disabled = true;
+        var updating = !!(saved && saved.serial);
+        jsjSetBadge(updating ? '更新中…' : '提交中…', '#2b6cb0');
+        jsjSetStatus('⏳ 正在' + (updating ? '更新金数据记录 #' + saved.serial : '提交到金数据') + '…', '#2b6cb0');
+        var sc = '';
+        try { sc = new URLSearchParams(location.search).get('sharecode') || ''; } catch (e) {}
+        var apiUrl = '/api/jinshuju/submit' + (sc ? '?sharecode=' + encodeURIComponent(sc) : '');
+        var body = { text: entry.text };
+        if (updating) body.serial = saved.serial;
+        try {
+            var resp = await fetch(apiUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-DWFS-Client': 'report' },
+                body: JSON.stringify(body)
+            });
+            var data = null;
+            try { data = await resp.json(); } catch (e2) {}
+            if (!resp.ok || !data || !data.ok) throw new Error((data && data.error) || ('HTTP ' + resp.status));
+            var rec = {
+                serial: data.serial, token: data.token || '', url: data.url || '',
+                text: entry.text, display: entry.display, hash: entry.hash,
+                opScore: entry.opScore, ts: Date.now(), updatedAt: Date.now(), updated: data.action === 'updated'
+            };
+            jsjSaveSaved(rec);
+            jsjSetBadge('已提交 #' + data.serial, '#2e7d32');
+            jsjSetStatus('✅ 已' + (data.action === 'updated' ? '更新' : '提交') + '到金数据（记录编号 <b>#' + data.serial + '</b>，' + new Date().toLocaleTimeString('zh-CN', { hour12: false }) + '）。', '#2e7d32');
+            if (reason === 'save') showReportToast('✅ 操作分已保存，成绩已自动提交到金数据（#' + data.serial + '）');
+            else if (reason === 'penalty') showReportToast('✅ 分数变更已同步更新到金数据（#' + data.serial + '）');
+            else if (reason === 'manual') showReportToast('✅ 已提交到金数据（#' + data.serial + '）');
+        } catch (err) {
+            jsjSetBadge('提交失败', '#c62828');
+            var msg = String((err && err.message) || err).replace(/</g, '&lt;');
+            jsjSetStatus('❌ 自动提交失败：' + msg + '。可点「重新提交 / 更新」重试。', '#c62828');
+            if (reason === 'save' || reason === 'penalty') showReportToast('⚠️ 操作分已保存，但成绩自动提交失败，请查看提交框提示');
+        } finally {
+            jsjBusy = false;
+            if (retryBtn) retryBtn.disabled = false;
+        }
+    }
+    (function jsjBindUI() {
+        var retryBtn = document.getElementById('jsjRetryBtn');
+        if (retryBtn) retryBtn.addEventListener('click', function () { jsjAutoSubmit('manual'); });
+        var copyBtn = document.getElementById('jsjCopyBtn');
+        if (copyBtn) copyBtn.addEventListener('click', async function () {
+            var box = document.getElementById('jsjTextBox');
+            var t = box ? box.value : '';
+            if (!t) { showReportToast('⚠️ 暂无可复制的成绩文本'); return; }
+            var ok = false;
+            try { ok = copyReportTextSync(t); } catch (e) { ok = false; }
+            if (!ok) { try { await navigator.clipboard.writeText(t); ok = true; } catch (e) { ok = false; } }
+            showReportToast(ok ? '✅ 成绩文本已复制' : '⚠️ 复制失败，请手动长按框内文字复制');
+        });
+        setTimeout(jsjRefreshUI, 0);
+        setTimeout(jsjRefreshUI, 300);
+        window.addEventListener('load', function () {
+            setTimeout(jsjRefreshUI, 0);
+            setTimeout(jsjRefreshUI, 400);
+        });
+    })();
+
 </script>
 
 </body>
