@@ -2011,7 +2011,9 @@ function drawMvsAChart() {
         jsjSetStatus('⏳ 正在' + (updating ? '更新金数据记录 #' + saved.serial : '提交到金数据') + '…', '#2b6cb0');
         var sc = '';
         try { sc = new URLSearchParams(location.search).get('sharecode') || ''; } catch (e) {}
-        var apiUrl = '/api/jinshuju/submit' + (sc ? '?sharecode=' + encodeURIComponent(sc) : '');
+        var isFile = (location.protocol === 'file:');
+        if (!sc && isFile) sc = 'BVZYY7LG4H'; /* 桌面双击 file:// 打开：用内置 sharecode，自动改走云端接口 */
+        var apiUrl = (isFile ? 'https://physics-lab-reports.app.workbuddy.host' : '') + '/api/jinshuju/submit' + (sc ? '?sharecode=' + encodeURIComponent(sc) : '');
         var body = { text: entry.text };
         if (updating) body.serial = saved.serial;
         try {
